@@ -70,7 +70,7 @@ GI_METHODS = ("classical GI", "differential GI", "normalised GI", "pseudo-invers
 
 def ghost_reconstruct(patterns, B, method="differential GI", lam=0.02, iters=150, monitor=None):
     """G(x) = ⟨B P(x)⟩ − ⟨B⟩⟨P(x)⟩ (classical); DGI replaces B by B − ⟨B⟩ S/⟨S⟩, S = Σ_x P;
-    NGI normalises by ⟨B⟩; pseudo-inverse solves min ‖P̃x − B̃‖ (damped LSQR on mean-removed
+    NGI divides B by S (Sun 2012); pseudo-inverse solves min ‖P̃x − B̃‖ (damped LSQR on mean-removed
     data); compressive adds isotropic TV (FISTA)."""
     M, ny, nx = patterns.shape
     P = patterns.reshape(M, -1)
@@ -81,7 +81,8 @@ def ghost_reconstruct(patterns, B, method="differential GI", lam=0.02, iters=150
         Bd = B - B.mean() / S.mean() * S
         G = Bd @ (P - P.mean(0)) / M
     elif method == "normalised GI":
-        G = (B / B.mean()) @ P / M - P.mean(0)
+        w = B / P.sum(1)                          # total light of every pattern divides out
+        G = (w - w.mean()) @ (P - P.mean(0)) / M
     elif method == "pseudo-inverse":
         from scipy.sparse.linalg import lsqr
         Pc = P - P.mean(0)

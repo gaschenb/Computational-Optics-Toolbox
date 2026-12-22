@@ -177,6 +177,9 @@ def build_parser():
 
 
 def main(argv=None):
+    for s in (sys.stdout, sys.stderr):      # redirected output on Windows defaults to cp1252
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

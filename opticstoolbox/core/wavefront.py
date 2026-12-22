@@ -71,6 +71,12 @@ def sh_simulate(coeffs, n_lens=16, s=16, wl=0.633, pitch=150.0, focal=5000.0, ph
 CENTROID_METHODS = ("thresholded centre of gravity", "windowed CoG (iterative)", "cross-correlation")
 
 
+def _parabola(a, b, c):
+    """Offset of the peak of the parabola through three equally spaced samples."""
+    d = a - 2 * b + c
+    return 0.0 if d >= 0 else float(np.clip(0.5 * (a - c) / d, -0.5, 0.5))
+
+
 def centroids(img, n_lens, s, valid, method="windowed CoG (iterative)", thresh=0.2, ref=None):
     """Spot positions (pixels, relative to the lenslet centre) for every valid lenslet."""
     out = np.full((n_lens, n_lens, 2), np.nan)
@@ -86,12 +92,10 @@ def centroids(img, n_lens, s, valid, method="windowed CoG (iterative)", thresh=0
                 xc = np.fft.fftshift(xc)
                 k = np.unravel_index(np.argmax(xc), xc.shape)
                 y0, x0 = k
-                win = xc[max(y0 - 1, 0):y0 + 2, max(x0 - 1, 0):x0 + 2]
-                wy, wx = np.indices(win.shape)
-                wsum = win.sum() + 1e-20
-                dy = (wy * win).sum() / wsum + max(y0 - 1, 0) - s // 2
-                dx = (wx * win).sum() / wsum + max(x0 - 1, 0) - s // 2
-                out[i, j] = (dy, dx)
+                # sub-pixel peak by a parabola through its neighbours. A centre of mass of the 3 × 3
+                # window would be pulled to the middle pixel, because the peak is broader than that.
+                out[i, j] = (y0 - s // 2 + _parabola(xc[(y0 - 1) % s, x0], xc[y0, x0], xc[(y0 + 1) % s, x0]),
+                             x0 - s // 2 + _parabola(xc[y0, (x0 - 1) % s], xc[y0, x0], xc[y0, (x0 + 1) % s]))
                 continue
             w = np.clip(sub - thresh * sub.max(), 0, None)
             cy = (w * yy).sum() / (w.sum() + 1e-20); cx = (w * xx).sum() / (w.sum() + 1e-20)
@@ -139,15 +143,19 @@ def zonal_southwell(sl, valid):
 
 
 def zernike_slope_matrix(n_lens, s, valid, J=15):
-    """Average Zernike gradients over each lenslet (waves per pitch), columns j = 2..J."""
+    """Average Zernike gradients over the lit part of each lenslet (waves per pitch), columns j = 2..J.
+    The polynomials continue smoothly past the unit circle here, so the finite differences of the
+    lenslets on the rim do not pick up a kink."""
     X, Y, R, T = sh_pupil_grid(n_lens, s)
+    ap = (R <= 1.0).astype(float)
+    mean = lambda g: ((g * ap).reshape(n_lens, s, n_lens, s).sum(axis=(1, 3))
+                      / np.maximum(ap.reshape(n_lens, s, n_lens, s).sum(axis=(1, 3)), 1))
     rows = []
     for j in range(2, J + 1):
-        Z = zernike(j, np.minimum(R, 1.0), T)
+        Z = zernike(j, R, T)
         gy, gx = np.gradient(Z)
         gy = gy * s; gx = gx * s                   # per pitch
-        Gy = gy.reshape(n_lens, s, n_lens, s).mean(axis=(1, 3))
-        Gx = gx.reshape(n_lens, s, n_lens, s).mean(axis=(1, 3))
+        Gy, Gx = mean(gy), mean(gx)
         rows.append(np.concatenate([Gy[valid], Gx[valid]]))
     return np.array(rows).T
 
